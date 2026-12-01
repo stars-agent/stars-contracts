@@ -49,6 +49,7 @@ contract StarsFactory is Initializable, Ownable2StepUpgradeable, UUPSUpgradeable
     bool public tradingPaused;
     // Append-only: preserve the v1 proxy storage layout.
     address public taxOperator;
+    // Retained for proxy storage and ABI compatibility.
     address public taxOperatorOwner;
     // Legacy tokens default to Standard (0); never change the Sale struct layout.
     enum LaunchMode {
@@ -263,10 +264,11 @@ contract StarsFactory is Initializable, Ownable2StepUpgradeable, UUPSUpgradeable
 
     function _transferOwnership(address newOwner) internal override {
         super._transferOwnership(newOwner);
-        // Revoke even when ownership later returns to a previously authorized owner.
-        taxOperator = address(0);
-        taxOperatorOwner = address(0);
-        emit TaxOperatorChanged(address(0));
+        // Renouncing preserves the operator. An accepted handover revokes it.
+        if (newOwner != address(0)) {
+            taxOperator = address(0);
+            emit TaxOperatorChanged(address(0));
+        }
     }
 
     function setPauses(bool c, bool m, bool t) external onlyOwner {
@@ -282,15 +284,24 @@ contract StarsFactory is Initializable, Ownable2StepUpgradeable, UUPSUpgradeable
         emit Marketing1Changed(a);
     }
 
-    /// @notice Delegation expires if ownership changes; zero revokes the operator.
-    function setTaxOperator(address operator) external onlyOwner {
-        taxOperator = operator;
-        taxOperatorOwner = owner();
-        emit TaxOperatorChanged(operator);
+    /// @notice The owner or current operator can appoint a successor. Zero revokes the operator.
+    function transferTaxOperator(address nextOperator) external {
+        if (!canProcessTaxs(msg.sender)) revert Unauthorized();
+        _setTaxOperator(nextOperator);
+    }
+
+    /// @notice Legacy management clients use this owner-only selector.
+    function setTaxOperator(address nextOperator) external onlyOwner {
+        _setTaxOperator(nextOperator);
+    }
+
+    function _setTaxOperator(address nextOperator) private {
+        taxOperator = nextOperator;
+        emit TaxOperatorChanged(nextOperator);
     }
 
     function canProcessTaxs(address caller) public view returns (bool) {
-        return caller != address(0) && (caller == owner() || (caller == taxOperator && taxOperatorOwner == owner()));
+        return caller != address(0) && (caller == owner() || caller == taxOperator);
     }
 
     function _checkLegacyTaxToken(address) internal view virtual {}
