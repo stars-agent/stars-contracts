@@ -7,7 +7,7 @@ import {LiquidityPriceGuard} from "./LiquidityPriceGuard.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
-import {Initializable} from "@openzeppelin/contracts/proxy/utils/Initializable.sol";
+import {Ownable2StepUpgradeable} from "@openzeppelin/contracts-upgradeable/access/Ownable2StepUpgradeable.sol";
 import {UUPSUpgradeable} from "@openzeppelin/contracts/proxy/utils/UUPSUpgradeable.sol";
 
 struct TaxConfig {
@@ -47,7 +47,7 @@ interface IPathRouter {
 }
 
 /// @notice One UUPS proxy for the platform. Only registered tokens can credit their own accounts.
-contract TaxGateway is DividendLedger, ReentrancyGuard, Initializable, UUPSUpgradeable {
+contract TaxGateway is DividendLedger, ReentrancyGuard, Ownable2StepUpgradeable, UUPSUpgradeable {
     using SafeERC20 for IERC20;
     address public hub;
     address public router;
@@ -116,19 +116,21 @@ contract TaxGateway is DividendLedger, ReentrancyGuard, Initializable, UUPSUpgra
         _disableInitializers();
     }
 
-    modifier onlyFactoryOwner() {
-        require(msg.sender == IHub(hub).owner(), "factory owner only");
-        _;
+    /// @notice Migrate an initialized legacy proxy in the same call as its UUPS upgrade.
+    function initializeGatewayOwner() external reinitializer(2) {
+        address initialOwner = IHub(hub).owner();
+        if (msg.sender != initialOwner) revert OwnableUnauthorizedAccount(msg.sender);
+        __Ownable_init(initialOwner);
     }
 
-    function _authorizeUpgrade(address) internal view override onlyFactoryOwner {}
+    function _authorizeUpgrade(address) internal view override onlyOwner {}
 
-    function setPlatformTaxWallet(address recipient) external onlyFactoryOwner {
+    function setPlatformTaxWallet(address recipient) external onlyOwner {
         _setPlatformTaxWallet(recipient);
     }
 
     /// @notice Set the executor fee in thousandths of gross swap proceeds. Zero disables payment.
-    function setExecutionFeePermille(uint16 newRate) external onlyFactoryOwner {
+    function setExecutionFeePermille(uint16 newRate) external onlyOwner {
         if (newRate > PERMILLE_DENOMINATOR) revert InvalidExecutionFee();
         emit ExecutionFeePermilleChanged(executionFeePermille, newRate);
         executionFeePermille = newRate;
@@ -140,8 +142,11 @@ contract TaxGateway is DividendLedger, ReentrancyGuard, Initializable, UUPSUpgra
         platformTaxWallet = recipient;
     }
 
-    function initialize(address h, address r, address w, address p) external initializer {
+    function initialize(address h, address r, address w, address p) external reinitializer(2) {
+        // A legacy proxy already has a hub and must use initializeGatewayOwner().
+        if (hub != address(0)) revert InvalidInitialization();
         require(h != address(0) && r != address(0) && w != address(0) && p != address(0), "zero address");
+        __Ownable_init(IHub(h).owner());
         hub = h;
         router = r;
         wbnb = w;
