@@ -287,15 +287,6 @@ contract StarsFactory is Initializable, Ownable2StepUpgradeable, UUPSUpgradeable
     /// @notice The owner or current operator can appoint a successor. Zero revokes the operator.
     function transferTaxOperator(address nextOperator) external {
         if (!canProcessTaxs(msg.sender)) revert Unauthorized();
-        _setTaxOperator(nextOperator);
-    }
-
-    /// @notice Legacy management clients use this owner-only selector.
-    function setTaxOperator(address nextOperator) external onlyOwner {
-        _setTaxOperator(nextOperator);
-    }
-
-    function _setTaxOperator(address nextOperator) private {
         taxOperator = nextOperator;
         emit TaxOperatorChanged(nextOperator);
     }
